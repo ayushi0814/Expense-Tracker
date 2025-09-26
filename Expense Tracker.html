@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Expense Tracker with Yearly Trend</title>
+<style>
+body { font-family: Arial, sans-serif; margin:0; padding:0; background:#f4f4f4; }
+.container { max-width:950px; margin:30px auto; background:#fff; padding:20px; border-radius:10px; box-shadow:0 0 10px #ccc; }
+h1,h3 { text-align:center; }
+form { display:flex; flex-wrap:wrap; gap:10px; margin-bottom:20px; }
+form input,form select { padding:10px; font-size:16px; flex:1; min-width:120px; }
+form button { padding:10px 20px; background:#28a745; color:#fff; border:none; cursor:pointer; border-radius:5px; }
+form button:hover { background:#218838; }
+.balance { font-size:24px; margin-bottom:20px; text-align:center; }
+table { width:100%; border-collapse:collapse; margin-bottom:20px; }
+table,th,td { border:1px solid #ccc; }
+th,td { padding:10px; text-align:center; }
+.income { color:green; }
+.expense { color:red; }
+canvas { max-width:100%; margin:0 auto; display:block; }
+</style>
+</head>
+<body>
+<div class="container">
+<h1>Expense Tracker</h1>
+
+<div class="balance">
+Balance: $<span id="balance">0</span>
+</div>
+
+<form id="transaction-form">
+<input type="text" id="description" placeholder="Description" required>
+<input type="number" id="amount" placeholder="Amount" required>
+<select id="type">
+<option value="income">Income</option>
+<option value="expense">Expense</option>
+</select>
+<select id="category">
+<option value="Salary">Salary</option>
+<option value="Food">Food</option>
+<option value="Transport">Transport</option>
+<option value="Bills">Bills</option>
+<option value="Entertainment">Entertainment</option>
+<option value="Other">Other</option>
+</select>
+<button type="submit">Add</button>
+</form>
+
+<label for="month-filter">Filter by Month:</label>
+<input type="month" id="month-filter">
+<label for="year-filter">Yearly Trend:</label>
+<input type="number" id="year-filter" min="2000" max="2100" step="1" value="${new Date().getFullYear()}">
+
+<table>
+<thead>
+<tr>
+<th>Description</th>
+<th>Amount</th>
+<th>Type</th>
+<th>Category</th>
+<th>Date</th>
+<th>Action</th>
+</tr>
+</thead>
+<tbody id="transaction-list"></tbody>
+</table>
+
+<h3>Income vs Expense</h3>
+<canvas id="chart" height="200"></canvas>
+
+<h3>Expenses by Category</h3>
+<canvas id="category-chart" height="200"></canvas>
+
+<h3>Monthly Balance Trend</h3>
+<canvas id="line-chart" height="200"></canvas>
+
+<h3>Cumulative Yearly Balance</h3>
+<canvas id="yearly-line-chart" height="200"></canvas>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script>
+const form = document.getElementById('transaction-form');
+const descriptionInput = document.getElementById('description');
+const amountInput = document.getElementById('amount');
+const typeInput = document.getElementById('type');
+const categoryInput = document.getElementById('category');
+const transactionList = document.getElementById('transaction-list');
+const balanceEl = document.getElementById('balance');
+const monthFilter = document.getElementById('month-filter');
+const yearFilter = document.getElementById('year-filter');
+
+let transactions = JSON.parse(localStorage.getItem('transactions')) || [];
+
+function updateLocalStorage(){ localStorage.setItem('transactions', JSON.stringify(transactions)); }
+
+function calculateBalance(filteredTransactions = transactions){
+    let balance = 0;
+    filteredTransactions.forEach(t=> balance += t.type==='income'? +t.amount : -t.amount);
+    balanceEl.textContent = balance.toFixed(2);
+}
+
+function renderTransactions(filteredTransactions = transactions){
+    transactionList.innerHTML='';
+    filteredTransactions.forEach((t,index)=>{
+        const row=document.createElement('tr');
+        row.innerHTML=`
+        <td>${t.description}</td>
+        <td>${t.type==='income'?'+':'-'}$${t.amount}</td>
+        <td class="${t.type}">${t.type}</td>
+        <td>${t.category}</td>
+        <td>${new Date(t.date).toLocaleDateString()}</td>
+        <td><button onclick="deleteTransaction(${index})">Delete</button></td>
+        `;
+        transactionList.appendChild(row);
+    });
+}
+
+function deleteTransaction(index){
+    transactions.splice(index,1);
+    updateLocalStorage();
+    applyFilter();
+    renderCharts();
+}
+
+form.addEventListener('submit',e=>{
+    e.preventDefault();
+    const transaction={
+        description: descriptionInput.value,
+        amount: parseFloat(amountInput.value),
+        type: typeInput.value,
+        category: categoryInput.value,
+        date: new Date().toISOString()
+    };
+    transactions.push(transaction);
+    updateLocalStorage();
+    form.reset();
+    applyFilter();
+    renderCharts();
+});
+
+monthFilter.addEventListener('input', applyFilter);
+yearFilter.addEventListener('input', renderCharts);
+
+function applyFilter(){
+    let filteredTransactions = transactions;
+    if(monthFilter.value){
+        filteredTransactions = transactions.filter(t=>{
+            const transMonth = new Date(t.date).toISOString().slice(0,7);
+            return transMonth === monthFilter.value;
+        });
+    }
+    renderTransactions(filteredTransactions);
+    calculateBalance(filteredTransactions);
+}
+
+let chart, categoryChart, lineChart, yearlyChart;
+
+function renderCharts(){
+    // Income vs Expense
+    const income = transactions.filter(t=>t.type==='income').reduce((a,t)=>a+t.amount,0);
+    const expense = transactions.filter(t=>t.type==='expense').reduce((a,t)=>a+t.amount,0);
+    const incomeExpenseData={labels:['Income','Expense'], datasets:[{label:'Amount', data:[income,expense], backgroundColor:['#28a745','#dc3545']}]};
+    if(chart) chart.destroy();
+    chart = new Chart(document.getElementById('chart').getContext('2d'), {type:'pie', data:incomeExpenseData});
+
+    // Expenses by category
+    const categories = {};
+    transactions.filter(t=>t.type==='expense').forEach(t=>categories[t.category]=(categories[t.category]||0)+t.amount);
+    const categoryData={labels:Object.keys(categories), datasets:[{label:'Expenses by Category', data:Object.values(categories), backgroundColor:['#FF6384','#36A2EB','#FFCE56','#8A2BE2','#FF4500','#00CED1']}]};
+    if(categoryChart) categoryChart.destroy();
+    categoryChart = new Chart(document.getElementById('category-chart').getContext('2d'), {type:'bar', data:categoryData, options:{responsive:true, scales:{y:{beginAtZero:true}}}});
+
+    // Monthly balance trend
+    const monthlyBalance = {};
+    transactions.forEach(t=>{
+        const month = new Date(t.date).toISOString().slice(0,7);
+        monthlyBalance[month] = (monthlyBalance[month]||0) + (t.type==='income'? t.amount : -t.amount);
+    });
+    const sortedMonths=Object.keys(monthlyBalance).sort();
+    const balances=sortedMonths.map(m=>monthlyBalance[m]);
+    const lineData={labels:sortedMonths,datasets:[{label:'Monthly Balance', data:balances, borderColor:'#007bff', backgroundColor:'rgba(0,123,255,0.2)', fill:true}]};
+    if(lineChart) lineChart.destroy();
+    lineChart=new Chart(document.getElementById('line-chart').getContext('2d'), {type:'line', data:lineData, options:{responsive:true, scales:{y:{beginAtZero:false}}}});
+
+    // Cumulative yearly balance
+    const selectedYear = yearFilter.value || new Date().getFullYear();
+    const months = Array.from({length:12},(_,i)=>i+1);
+    let cumulative=0;
+    const cumulativeData = months.map(m=>{
+        const monthStr = `${selectedYear}-${m.toString().padStart(2,'0')}`;
+        const monthTransactions = transactions.filter(t=>t.date.startsWith(monthStr));
+        const monthTotal = monthTransactions.reduce((a,t)=>a+(t.type==='income'?t.amount:-t.amount),0);
+        cumulative += monthTotal;
+        return cumulative.toFixed(2);
+    });
+    const monthLabels = months.map(m=>new Date(selectedYear, m-1).toLocaleString('default',{month:'short'}));
+    const yearlyData={labels:monthLabels, datasets:[{label:`Cumulative Balance ${selectedYear}`, data:cumulativeData, borderColor:'#ff5733', backgroundColor:'rgba(255,87,51,0.2)', fill:true}]};
+    if(yearlyChart) yearlyChart.destroy();
+    yearlyChart = new Chart(document.getElementById('yearly-line-chart').getContext('2d'), {type:'line', data:yearlyData, options:{responsive:true, scales:{y:{beginAtZero:false}}}});
+}
+
+// Initial render
+applyFilter();
+renderCharts();
+</script>
+</body>
+</html>
